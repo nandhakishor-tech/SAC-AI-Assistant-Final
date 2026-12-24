@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Local preview of the SAP Analytics Cloud AI Assistant widget."
+    />
+    <title>SAC AI Assistant - Widget Preview</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        display: grid;
+        min-height: 100vh;
+        place-items: center;
+        margin: 0;
+        padding: 24px;
+        background: #edf2f5;
+        font-family: "72", "Segoe UI", Arial, sans-serif;
+      }
+    </style>
+    <script src="chat-widget.js" defer></script>
+  </head>
+  <body>
+    <sac-chat-widget title="SAC AI Assistant" width="420" height="620"></sac-chat-widget>
+    <script>
+      customElements.whenDefined("sac-chat-widget").then(() => {
+        const apiUrl = new URLSearchParams(window.location.search).get("apiUrl");
+        if (apiUrl) {
+          document.querySelector("sac-chat-widget").apiUrl = apiUrl;
+        }
+      });
+    </script>
+  </body>
+</html>

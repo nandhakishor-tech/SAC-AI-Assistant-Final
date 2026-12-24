@@ -1,0 +1,49 @@
+{
+  "eula": "",
+  "vendor": "SAC AI Assistant Project",
+  "license": "",
+  "id": "com.sac.aiassistant.chatwidget",
+  "version": "1.0.0",
+  "name": "SAC AI Assistant",
+  "newInstancePrefix": "SACAIChat",
+  "description": "Read-only AI assistant for SAP Analytics Cloud stories and models.",
+  "webcomponents": [
+    {
+      "kind": "main",
+      "tag": "sac-chat-widget",
+      "url": "https://github-username.github.io/repository-name/chat-bot-widget/chat-widget.js",
+      "integrity": "",
+      "ignoreIntegrity": true
+    }
+  ],
+  "properties": {
+    "apiUrl": {
+      "type": "string",
+      "description": "HTTPS base URL of the Flask backend, without the /chat path.",
+      "default": ""
+    },
+    "title": {
+      "type": "string",
+      "description": "Title displayed in the chat header.",
+      "default": "SAC AI Assistant"
+    },
+    "width": {
+      "type": "integer",
+      "description": "Widget width in pixels.",
+      "default": 420
+    },
+    "height": {
+      "type": "integer",
+      "description": "Widget height in pixels.",
+      "default": 620
+    },
+    "timeoutMs": {
+      "type": "integer",
+      "description": "Client-side request timeout in milliseconds (1000 to 120000).",
+      "default": 25000
+    }
+  },
+  "dataBindings": {},
+  "methods": {},
+  "events": {}
+}
