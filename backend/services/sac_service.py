@@ -1,3 +1,4 @@
+import re
 from urllib.parse import urlsplit
 
 import requests
@@ -7,6 +8,7 @@ _OAUTH_CLIENT_AUTH_METHODS = {
     "client_secret_basic",
     "client_secret_post",
 }
+_HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
 class SACServiceError(Exception):
@@ -51,6 +53,7 @@ class SACService:
         token = self._get_access_token()
         base_url = self._validated_url(
             self._config.get("SAC_API_BASE_URL"),
+            self._config.get("SAC_API_ALLOWED_HOSTS"),
             allow_path=False,
         )
         params = {"include": "models"} if include_models else None
@@ -81,6 +84,7 @@ class SACService:
     def _get_access_token(self):
         token_url = self._validated_url(
             self._config.get("SAC_OAUTH_TOKEN_URL"),
+            self._config.get("SAC_OAUTH_ALLOWED_HOSTS"),
             allow_path=True,
         )
         client_id = self._config.get("SAC_OAUTH_CLIENT_ID", "").strip()
@@ -135,36 +139,90 @@ class SACService:
 
     def _validate_configuration(self):
         auth_mode = self._config.get("SAC_AUTH_MODE", "disabled").strip().lower()
-        if auth_mode != "oauth_client_credentials":
+        if (
+            auth_mode != "oauth_client_credentials"
+            or self._config.get("SAC_LIVE_ACCESS_APPROVED") is not True
+        ):
             raise SACConfigurationError()
         self._validated_url(
             self._config.get("SAC_API_BASE_URL"),
+            self._config.get("SAC_API_ALLOWED_HOSTS"),
             allow_path=False,
         )
+        self._validated_url(
+            self._config.get("SAC_OAUTH_TOKEN_URL"),
+            self._config.get("SAC_OAUTH_ALLOWED_HOSTS"),
+            allow_path=True,
+        )
+        client_id = self._config.get("SAC_OAUTH_CLIENT_ID", "").strip()
+        client_secret = self._config.get("SAC_OAUTH_CLIENT_SECRET", "").strip()
+        auth_method = self._config.get(
+            "SAC_OAUTH_CLIENT_AUTH_METHOD", ""
+        ).strip().lower()
+        if (
+            not client_id
+            or not client_secret
+            or auth_method not in _OAUTH_CLIENT_AUTH_METHODS
+        ):
+            raise SACConfigurationError()
         self._timeout_seconds()
 
     @staticmethod
-    def _validated_url(value, *, allow_path):
+    def _validated_url(value, allowed_hosts, *, allow_path):
         if not isinstance(value, str) or not value.strip():
+            raise SACConfigurationError()
+        approved_hosts = SACService._normalize_allowlist(allowed_hosts)
+        if not approved_hosts:
             raise SACConfigurationError()
 
         try:
             parsed = urlsplit(value.strip())
             valid_path = allow_path or parsed.path in ("", "/")
+            port = parsed.port
+            normalized_host = SACService._normalize_host(parsed.hostname)
             if (
                 parsed.scheme.lower() != "https"
-                or not parsed.hostname
                 or parsed.username
                 or parsed.password
                 or parsed.query
                 or parsed.fragment
                 or not valid_path
+                or (port is not None and port != 443)
+                or normalized_host not in approved_hosts
             ):
                 raise SACConfigurationError()
         except ValueError as error:
             raise SACConfigurationError() from error
 
         return value.strip().rstrip("/") if not allow_path else value.strip()
+
+    @staticmethod
+    def _normalize_allowlist(value):
+        if isinstance(value, str):
+            entries = value.split(",")
+        elif isinstance(value, (tuple, list, set, frozenset)):
+            entries = value
+        else:
+            raise SACConfigurationError()
+
+        hosts = set()
+        for entry in entries:
+            if not isinstance(entry, str) or not entry.strip():
+                raise SACConfigurationError()
+            hosts.add(SACService._normalize_host(entry.strip()))
+        return hosts
+
+    @staticmethod
+    def _normalize_host(value):
+        if not isinstance(value, str):
+            raise SACConfigurationError()
+        host = value.strip().lower().rstrip(".")
+        if not host or len(host) > 253:
+            raise SACConfigurationError()
+        labels = host.split(".")
+        if any(not _HOST_LABEL.fullmatch(label) for label in labels):
+            raise SACConfigurationError()
+        return host
 
     def _timeout_seconds(self):
         try:

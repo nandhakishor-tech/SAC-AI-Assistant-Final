@@ -64,8 +64,13 @@ class FakeSession:
 def valid_config(**overrides):
     config = {
         "SAC_AUTH_MODE": "oauth_client_credentials",
+        "SAC_LIVE_ACCESS_APPROVED": True,
         "SAC_API_BASE_URL": "https://tenant.api.eu10.sapanalytics.cloud",
+        "SAC_API_ALLOWED_HOSTS": (
+            "tenant.api.eu10.sapanalytics.cloud",
+        ),
         "SAC_OAUTH_TOKEN_URL": "https://auth.example/token",
+        "SAC_OAUTH_ALLOWED_HOSTS": ("auth.example",),
         "SAC_OAUTH_CLIENT_ID": "mock-client-id",
         "SAC_OAUTH_CLIENT_SECRET": "mock-client-secret",
         "SAC_OAUTH_CLIENT_AUTH_METHOD": "client_secret_basic",
@@ -80,7 +85,23 @@ class SACServiceTests(unittest.TestCase):
     def test_default_disabled_mode_does_not_make_requests(self):
         session = FakeSession()
         service = SACService(
-            valid_config(SAC_AUTH_MODE="disabled"),
+            valid_config(
+                SAC_AUTH_MODE="disabled",
+                SAC_LIVE_ACCESS_APPROVED=False,
+            ),
+            session=session,
+        )
+
+        with self.assertRaises(SACConfigurationError):
+            service.get_stories()
+
+        self.assertEqual(session.post_calls, [])
+        self.assertEqual(session.get_calls, [])
+
+    def test_live_approval_disabled_does_not_make_requests(self):
+        session = FakeSession()
+        service = SACService(
+            valid_config(SAC_LIVE_ACCESS_APPROVED=False),
             session=session,
         )
 
@@ -94,6 +115,53 @@ class SACServiceTests(unittest.TestCase):
         session = FakeSession()
         service = SACService(
             valid_config(SAC_OAUTH_CLIENT_SECRET=""),
+            session=session,
+        )
+
+        with self.assertRaises(SACConfigurationError):
+            service.get_stories()
+
+        self.assertEqual(session.post_calls, [])
+        self.assertEqual(session.get_calls, [])
+
+    def test_missing_host_allowlists_do_not_make_requests(self):
+        for setting in (
+            "SAC_API_ALLOWED_HOSTS",
+            "SAC_OAUTH_ALLOWED_HOSTS",
+        ):
+            with self.subTest(setting=setting):
+                session = FakeSession()
+                service = SACService(valid_config(**{setting: ()}), session=session)
+
+                with self.assertRaises(SACConfigurationError):
+                    service.get_stories()
+
+                self.assertEqual(session.post_calls, [])
+                self.assertEqual(session.get_calls, [])
+
+    def test_unapproved_api_host_is_rejected_before_token_request(self):
+        session = FakeSession()
+        service = SACService(
+            valid_config(
+                SAC_API_BASE_URL="https://unapproved.example",
+                SAC_API_ALLOWED_HOSTS=("tenant.api.eu10.sapanalytics.cloud",),
+            ),
+            session=session,
+        )
+
+        with self.assertRaises(SACConfigurationError):
+            service.get_stories()
+
+        self.assertEqual(session.post_calls, [])
+        self.assertEqual(session.get_calls, [])
+
+    def test_unapproved_oauth_host_is_rejected_before_token_request(self):
+        session = FakeSession()
+        service = SACService(
+            valid_config(
+                SAC_OAUTH_TOKEN_URL="https://unapproved.example/token",
+                SAC_OAUTH_ALLOWED_HOSTS=("auth.example",),
+            ),
             session=session,
         )
 
@@ -189,6 +257,51 @@ class SACServiceTests(unittest.TestCase):
                 self.assertEqual(session.post_calls, [])
                 self.assertEqual(session.get_calls, [])
 
+    def test_approved_https_hosts_allow_both_requests(self):
+        session = FakeSession()
+        service = SACService(valid_config(), session=session)
+
+        self.assertEqual(service.get_stories(), [])
+
+        self.assertEqual(len(session.post_calls), 1)
+        self.assertEqual(len(session.get_calls), 1)
+
+    def test_redirects_are_not_followed_for_token_or_stories(self):
+        token_redirect_session = FakeSession(
+            token_response=FakeResponse(
+                status_code=302,
+                payload={"error": "sensitive redirect details"},
+            )
+        )
+        token_service = SACService(valid_config(), session=token_redirect_session)
+
+        with self.assertRaises(SACServiceError) as token_error:
+            token_service.get_stories()
+
+        self.assertNotIn("sensitive redirect details", str(token_error.exception))
+        self.assertFalse(
+            token_redirect_session.post_calls[0][1]["allow_redirects"]
+        )
+        self.assertEqual(token_redirect_session.get_calls, [])
+
+        stories_redirect_session = FakeSession(
+            stories_response=FakeResponse(
+                status_code=302,
+                payload={"access_token": "sensitive-token"},
+            )
+        )
+        stories_service = SACService(
+            valid_config(),
+            session=stories_redirect_session,
+        )
+
+        with self.assertRaises(SACServiceError):
+            stories_service.get_stories()
+
+        self.assertFalse(
+            stories_redirect_session.get_calls[0][1]["allow_redirects"]
+        )
+
     def test_token_authentication_failure_is_mapped_safely(self):
         session = FakeSession(token_response=FakeResponse(status_code=401))
         service = SACService(valid_config(), session=session)
@@ -217,22 +330,34 @@ class SACServiceTests(unittest.TestCase):
             service.get_stories()
 
     def test_server_error_is_mapped_without_upstream_body(self):
+        secret = "sensitive-client-secret"
+        access_token = "sensitive-access-token"
         session = FakeSession(
             stories_response=FakeResponse(
                 status_code=500,
-                payload={"message": "sensitive upstream details"},
+                payload={
+                    "message": "sensitive upstream details",
+                    "client_secret": secret,
+                    "access_token": access_token,
+                },
             )
         )
-        service = SACService(valid_config(), session=session)
+        service = SACService(
+            valid_config(SAC_OAUTH_CLIENT_SECRET=secret),
+            session=session,
+        )
 
         with self.assertRaises(SACServiceError) as context:
             service.get_stories()
 
         self.assertEqual(context.exception.upstream_status, 500)
-        self.assertNotIn(
+        message = str(context.exception) + context.exception.public_message
+        for sensitive_value in (
             "sensitive upstream details",
-            context.exception.public_message,
-        )
+            secret,
+            access_token,
+        ):
+            self.assertNotIn(sensitive_value, message)
 
     def test_invalid_token_response_is_rejected(self):
         session = FakeSession(token_response=FakeResponse(payload={}))
@@ -335,6 +460,36 @@ class SACStoriesRouteTests(unittest.TestCase):
         self.assertNotIn("secret", response.get_data(as_text=True).lower())
         self.assertEqual(response.headers.get("X-SAC-Status"), "403")
         self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+
+    @patch("backend.services.sac_service.requests.Session")
+    def test_route_does_not_expose_upstream_error_body_or_credentials(
+        self,
+        session_factory,
+    ):
+        client_secret = "mock-client-secret-value"
+        access_token = "mock-access-token-value"
+        session_factory.return_value = FakeSession(
+            stories_response=FakeResponse(
+                status_code=500,
+                payload={
+                    "message": "private SAC diagnostic",
+                    "client_secret": client_secret,
+                    "access_token": access_token,
+                },
+            )
+        )
+        self.app.config.update(valid_config(SAC_OAUTH_CLIENT_SECRET=client_secret))
+
+        response = self.client.get("/sac/stories")
+        response_text = response.get_data(as_text=True)
+
+        self.assertEqual(response.status_code, 502)
+        for sensitive_value in (
+            "private SAC diagnostic",
+            client_secret,
+            access_token,
+        ):
+            self.assertNotIn(sensitive_value, response_text)
 
     def test_stories_route_cors_uses_configured_origin(self):
         response = self.client.options(

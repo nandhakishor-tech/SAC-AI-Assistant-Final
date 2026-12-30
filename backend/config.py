@@ -18,6 +18,26 @@ def _int_env(name, default, minimum=None):
     return value
 
 
+def _bool_env(name, default=False):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"false", "0", "no", "off", ""}:
+        return False
+    return default
+
+
+def _csv_env(name):
+    return tuple(
+        value.strip()
+        for value in os.getenv(name, "").split(",")
+        if value.strip()
+    )
+
+
 class Config:
     DEBUG = os.getenv("FLASK_DEBUG", "false").strip().lower() == "true"
     CORS_ORIGINS = tuple(
@@ -40,8 +60,13 @@ class Config:
         "GROQ_CACHE_TTL_SECONDS", 120, minimum=0
     )
     SAC_AUTH_MODE = os.getenv("SAC_AUTH_MODE", "disabled").strip().lower()
+    SAC_LIVE_ACCESS_APPROVED = _bool_env(
+        "SAC_LIVE_ACCESS_APPROVED", default=False
+    )
     SAC_API_BASE_URL = os.getenv("SAC_API_BASE_URL", "").strip()
+    SAC_API_ALLOWED_HOSTS = _csv_env("SAC_API_ALLOWED_HOSTS")
     SAC_OAUTH_TOKEN_URL = os.getenv("SAC_OAUTH_TOKEN_URL", "").strip()
+    SAC_OAUTH_ALLOWED_HOSTS = _csv_env("SAC_OAUTH_ALLOWED_HOSTS")
     SAC_OAUTH_CLIENT_ID = os.getenv("SAC_OAUTH_CLIENT_ID", "").strip()
     SAC_OAUTH_CLIENT_SECRET = os.getenv("SAC_OAUTH_CLIENT_SECRET", "").strip()
     SAC_OAUTH_CLIENT_AUTH_METHOD = os.getenv(
